@@ -75,6 +75,7 @@ export const ALLOWED_KEYS = [
   'kinatico-tracker-v1',
   'readiness-kinatico-v1',
   'smokeball-archie-tracker-v1',
+  'readiness-smokeball-archie-v1',
 ];
 
 // -------------------------------------------------------------
