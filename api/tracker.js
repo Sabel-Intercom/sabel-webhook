@@ -76,6 +76,7 @@ export const ALLOWED_KEYS = [
   'readiness-kinatico-v1',
   'smokeball-archie-tracker-v1',
   'readiness-smokeball-archie-v1',
+  'sabel-allotments-v1',            // <- internal per-task hour allotments (work ledger -> Task Hub, monthly close). Team-only lock, never a client token
 ];
 
 // -------------------------------------------------------------
