@@ -76,6 +76,7 @@ export const ALLOWED_KEYS = [
   'readiness-kinatico-v1',
   'smokeball-archie-tracker-v1',
   'readiness-smokeball-archie-v1',
+  'fsa-tracker-v1', // Fire and Safety Australia RFI form (no tracker yet)
   'sabel-allotments-v1',            // <- internal per-task hour allotments (work ledger -> Task Hub, monthly close). Team-only lock, never a client token
 ];
 
@@ -172,13 +173,25 @@ const INTAKE_PAGES = {
   soundingboard: 'SabelMigrationIntake_SoundingBoard.html',
 };
 
+// Request-for-information forms published as a client's own hub page.
+const RFI_KEYS = {
+  'fsa-tracker-v1': { client: 'Fire and Safety Australia',
+    page: 'https://hubs.sabelcustomersuccess.com/SabelKickoff_FireAndSafetyAustralia#admin' },
+};
+const slackText = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
 function intakeSubmission(key, prev, next) {
   const m = /^migration-intake-([a-z0-9-]+)-v1$/.exec(key);
-  if (!m || !next || typeof next !== 'object' || !next.F) return null;
+  const rfi = Object.hasOwn(RFI_KEYS, key) ? RFI_KEYS[key] : null;
+  if ((!m && !rfi) || !next || typeof next !== 'object' || !next.F) return null;
   const stamp = next.F.__submitted;
   if (!stamp) return null;
   const before = prev && typeof prev === 'object' && prev.F ? prev.F.__submitted : undefined;
   if (before === stamp) return null;
+  if (rfi) {
+    return { slug: key, stamp, resubmitted: Boolean(before), F: next.F, T: next.T || {},
+      page: rfi.page, client: rfi.client, rfi: true };
+  }
   const slug = m[1];
   const page = INTAKE_PAGES[slug] ? `${PAGES}${INTAKE_PAGES[slug]}#admin` : `${PAGES}SabelMigrationIntake.html?client=${slug}#admin`;
   return { slug, stamp, resubmitted: Boolean(before), F: next.F, T: next.T || {}, page };
@@ -187,15 +200,20 @@ function intakeSubmission(key, prev, next) {
 async function notifyIntake(key, s) {
   if (!s) return;
   const F = s.F;
-  const client = F.client || s.slug;
-  const owner = [F.co_name, F.co_email ? `<${F.co_email}>` : ''].filter(Boolean).join(' ');
+  const client = s.client || F.client || s.slug;
+  const kind = s.rfi ? 'Request for information' : 'Migration intake';
+  const people = s.rfi && Array.isArray(s.T.contributors) ? s.T.contributors.filter(p => p && p.name) : [];
+  const owner = s.rfi
+    ? people.map(p => p.name + (p.email ? ` (${p.email})` : '')).join(', ')
+    : [F.co_name, F.co_email ? `<${F.co_email}>` : ''].filter(Boolean).join(' ');
+  const ownerLabel = s.rfi ? 'Contributors' : 'Client owner';
   const when = new Date(s.stamp).toUTCString();
   const verb = s.resubmitted ? 'resubmitted' : 'submitted';
   const rows = Object.entries(s.T).map(([k, v]) => `${k} ${Array.isArray(v) ? v.length : 0}`).join(' | ');
 
   if (INTAKE_SLACK) {
-    const text = `:inbox_tray: *Migration intake ${verb}: ${client}*\n` +
-      (owner ? `Client owner: ${owner}\n` : '') +
+    const text = `:inbox_tray: *${kind} ${verb}: ${client}*\n` +
+      (owner ? `${ownerLabel}: ${s.rfi ? slackText(owner) : owner}\n` : '') +
       (F.target_golive ? `Target go-live: ${F.target_golive}\n` : '') +
       `Submitted ${when}\n<${s.page}|Open the form and export the answers>`;
     try {
@@ -209,12 +227,12 @@ async function notifyIntake(key, s) {
       .filter(k => !k.startsWith('__') && F[k] !== '' && F[k] !== false && F[k] != null)
       .map(k => `  ${k}: ${F[k] === true ? 'Yes' : F[k]}`).join('\n');
     const text =
-`${client} has ${verb} their migration intake form.
+`${client} has ${verb} their ${kind.toLowerCase()} form.
 
-Client owner:   ${owner || '(not given)'}
-Target go-live: ${F.target_golive || '(not given)'}
+${ownerLabel}:   ${owner || '(not given)'}${s.rfi ? '' : `
+Target go-live: ${F.target_golive || '(not given)'}`}
 Submitted:      ${when}
-Mapping rows:   ${rows || 'none'}
+${s.rfi ? 'Table rows:  ' : 'Mapping rows:'}   ${rows || 'none'}
 
 Open the form to export the full answers (Excel, CSV or JSON):
 ${s.page}
@@ -229,7 +247,7 @@ ${answers || '  (none)'}
         body: JSON.stringify({
           from: INTAKE_FROM, to: INTAKE_TO,
           reply_to: F.co_email || undefined,
-          subject: `Migration intake ${verb}: ${client}`, text
+          subject: `${kind} ${verb}: ${client}`, text
         })
       });
     } catch (e) { /* notifications must never block saves */ }
