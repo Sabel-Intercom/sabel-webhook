@@ -278,6 +278,13 @@ module.exports = async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
+  // CORS only stops browsers; a script can still POST. Cap emails per IP.
+  // Dynamic import: this file is CommonJS, the limiter is an ES module.
+  const { overLimit } = await import('../lib/rate-limit.js');
+  if (await overLimit(req, 'calculator-submit', { limit: 10 })) {
+    return res.status(429).json({ error: 'Too many requests' });
+  }
+
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
     const { contact = {} } = body;

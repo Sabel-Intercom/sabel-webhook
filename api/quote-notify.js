@@ -8,6 +8,8 @@
 //   NOTIFY_TO        - the address to send notifications to (e.g. richard@sabelcustomersuccess.com)
 //   NOTIFY_FROM      - a verified Resend sender (e.g. info@sabelcustomersuccess.com)
 
+import { overLimit } from '../lib/rate-limit.js';
+
 // The two sites the calculator is served from. Origins are scheme + host only.
 const ALLOWED_ORIGINS = ['https://hubs.sabelcustomersuccess.com', 'https://sabel-intercom.github.io'];
 
@@ -26,6 +28,11 @@ export default async function handler(req, res) {
 
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  // CORS only stops browsers; a script can still POST. Cap emails per IP.
+  if (await overLimit(req, 'quote-notify', { limit: 10 })) {
+    return res.status(429).json({ error: 'Too many requests' });
   }
 
   // Parse body (Vercel parses JSON automatically when Content-Type is set,
@@ -114,12 +121,13 @@ export default async function handler(req, res) {
     });
 
     if (!r.ok) {
-      const errText = await r.text();
-      return res.status(502).json({ error: 'Email send failed', detail: errText });
+      console.error('Resend error:', r.status, await r.text());
+      return res.status(502).json({ error: 'Email send failed' });
     }
 
     return res.status(200).json({ ok: true });
   } catch (err) {
-    return res.status(500).json({ error: 'Unexpected error', detail: String(err) });
+    console.error('quote-notify error:', err);
+    return res.status(500).json({ error: 'Unexpected error' });
   }
 }

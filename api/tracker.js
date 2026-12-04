@@ -1,5 +1,5 @@
 import { Redis } from '@upstash/redis';
-import { lockKey, authorize, isTeamRequest } from '../lib/tracker-lock.js';
+import { lockKey, authorize, isTeamRequest, safeEqual } from '../lib/tracker-lock.js';
 const redis = Redis.fromEnv();
 // -------------------------------------------------------------
 // ALLOWED_KEYS - add a new entry here every time a tracker is
@@ -363,7 +363,7 @@ export default async function handler(req, res) {
       });
     } catch (err) {
       console.error('Redis GET error:', err);
-      return res.status(500).json({ ok: false, error: err.message });
+      return res.status(500).json({ ok: false, error: 'server error' });
     }
   }
   if (req.method === 'POST') {
@@ -375,7 +375,7 @@ export default async function handler(req, res) {
       const expectedToken = process.env.TRACKER_WRITE_TOKEN;
       const providedToken = req.headers['x-tracker-token'] || body.token;
       if (expectedToken) {
-        if (providedToken !== expectedToken) {
+        if (!safeEqual(String(providedToken || ''), expectedToken)) {
           return res.status(401).json({ ok: false, error: 'Missing or invalid write token' });
         }
       } else {
@@ -446,7 +446,7 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, notified: notifyItems.length, intakeSubmitted: Boolean(intake) });
     } catch (err) {
       console.error('Redis SET error:', err);
-      return res.status(500).json({ ok: false, error: err.message });
+      return res.status(500).json({ ok: false, error: 'server error' });
     }
   }
   return res.status(405).json({ ok: false, error: 'Method not allowed' });
