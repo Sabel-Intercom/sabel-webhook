@@ -1,4 +1,5 @@
 import { Redis } from '@upstash/redis';
+import { safeEqual } from '../lib/tracker-lock.js';
 const redis = Redis.fromEnv();
 
 // ─────────────────────────────────────────────────────────────
@@ -60,7 +61,7 @@ export default async function handler(req, res) {
   const expectedToken = process.env.TRACKER_STATUS_TOKEN;
   const body = req.body || {};
   const providedToken = req.headers['x-tracker-token'] || body.token;
-  if (!expectedToken || providedToken !== expectedToken) {
+  if (!expectedToken || !safeEqual(String(providedToken || ''), expectedToken)) {
     return res.status(401).json({ ok: false, error: 'Missing or invalid status token' });
   }
 
@@ -126,6 +127,6 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true, applied, missing });
   } catch (err) {
     console.error('tracker-status error:', err);
-    return res.status(500).json({ ok: false, error: err.message });
+    return res.status(500).json({ ok: false, error: 'server error' });
   }
 }

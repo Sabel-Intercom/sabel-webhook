@@ -34,6 +34,8 @@
    a manual setup usually writes UPSTASH_REDIS_REST_*, and older projects use
    REDIS_*. Read whichever pair is actually present rather than making Richard
    duplicate them. */
+import { safeEqual } from '../lib/tracker-lock.js';
+
 const BASE = process.env.UPSTASH_REDIS_REST_URL
           || process.env.KV_REST_API_URL
           || process.env.REDIS_REST_URL
@@ -43,6 +45,12 @@ const TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN
            || process.env.REDIS_REST_TOKEN
            || process.env.STORAGE_REST_API_TOKEN;
 const ADMIN  = process.env.READINESS_ADMIN_TOKEN;
+// Admin token: X-Readiness-Token header (preferred). ?token= is still accepted
+// until the admin page has switched to the header; remove it after that.
+function adminOk(req) {
+  const given = (req.headers && req.headers['x-readiness-token']) || (req.query && req.query.token) || '';
+  return !!ADMIN && safeEqual(String(given), ADMIN);
+}
 const RESEND = process.env.RESEND_API_KEY;
 const FROM   = process.env.RESEND_FROM || 'Sabel Forms <onboarding@resend.dev>';
 const TO     = process.env.NOTIFY_EMAIL || 'admin@sabelcustomersuccess.com';
@@ -229,7 +237,7 @@ async function sendSlack(sub, id) {
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Readiness-Token');
   if (req.method === 'OPTIONS') return res.status(200).end();
 
   if (!BASE || !TOKEN) {
@@ -246,7 +254,7 @@ export default async function handler(req, res) {
     /* ---- read: the admin page ---- */
     if (req.method === 'GET') {
       if (!ADMIN) return res.status(503).json({ error: 'READINESS_ADMIN_TOKEN not configured' });
-      if (req.query.token !== ADMIN) return res.status(401).json({ error: 'unauthorised' });
+      if (!adminOk(req)) return res.status(401).json({ error: 'unauthorised' });
 
       if (req.query.id) {
         const raw = await redisGet('readiness:sub:' + req.query.id);
@@ -261,7 +269,7 @@ export default async function handler(req, res) {
     /* ---- remove: admin page, for test entries and duplicates ---- */
     if (req.method === 'DELETE') {
       if (!ADMIN) return res.status(503).json({ error: 'READINESS_ADMIN_TOKEN not configured' });
-      if (req.query.token !== ADMIN) return res.status(401).json({ error: 'unauthorised' });
+      if (!adminOk(req)) return res.status(401).json({ error: 'unauthorised' });
       if (!req.query.id) return res.status(400).json({ error: 'missing id' });
       const index = (parse(await redisGet('readiness:index')) || []).filter(s => s.id !== req.query.id);
       await redisSet('readiness:index', JSON.stringify(index));
@@ -303,6 +311,7 @@ export default async function handler(req, res) {
 
     return res.status(405).json({ error: 'method not allowed' });
   } catch (e) {
-    return res.status(500).json({ error: String(e) });
+    console.error('readiness error:', e);
+    return res.status(500).json({ error: 'server error' });
   }
 }
